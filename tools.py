@@ -325,8 +325,8 @@ def get_system_info() -> dict[str, Any]:
     }
 
 
-def capture_screen_jpeg(monitor: int = 1, max_width: int = 1280, quality: int = 80) -> tuple[bytes, int, int]:
-    """Capture a single monitor frame as a crisp, lightweight JPEG for Gemini Live."""
+def capture_screen_jpeg(monitor: int = 1, max_width: int = 1920, quality: int = 88) -> tuple[bytes, int, int]:
+    """Capture a single monitor frame as a crisp, high-resolution JPEG for Gemini Live."""
     img: Image.Image | None = None
     try:
         with mss.mss() as sct:
