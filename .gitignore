@@ -1,0 +1,11 @@
+.env
+data/
+*.mp4
+*.mov
+*.mkv
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+Thumbs.db
