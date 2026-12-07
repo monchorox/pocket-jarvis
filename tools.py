@@ -191,6 +191,19 @@ def open_app(app_name: str, target: str | None = None) -> dict[str, Any]:
         webbrowser.open("https://www.youtube.com/")
         return {"ok": True, "message": "Abrí YouTube en el navegador."}
 
+    if key in ("obs", "obs studio", "obs64"):
+        obs_candidates = [
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "obs-studio" / "bin" / "64bit" / "obs64.exe",
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "obs-studio" / "bin" / "64bit" / "obs64.exe",
+            Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "obs-studio" / "bin" / "64bit" / "obs64.exe",
+        ]
+        obs_in_path = shutil.which("obs64")
+        obs_exe = Path(obs_in_path) if obs_in_path else next((p for p in obs_candidates if p.is_file()), None)
+        if not obs_exe:
+            return {"ok": False, "error": "No encontré OBS Studio instalado en esta PC."}
+        subprocess.Popen([str(obs_exe)], cwd=str(obs_exe.parent), shell=False)
+        return {"ok": True, "message": "Abrí OBS Studio."}
+
     if key == "spotify":
         # Open Spotify web if desktop app is not installed
         if shutil.which("spotify"):
