@@ -153,10 +153,20 @@ def _run_subprocess(args: list[str] | str, cwd: str | None = None, shell: bool =
 _PREFERRED_MUSIC_SERVICE: str = "youtube"
 
 
+def _is_youtube_playable_url(url: str) -> bool:
+    low = url.lower()
+    return (
+        ("youtube.com/" in low or "youtu.be/" in low)
+        and ("/playlist" in low or "/watch" in low or "list=" in low or "youtu.be/" in low)
+    )
+
+
 def open_app(app_name: str, target: str | None = None) -> dict[str, Any]:
     global _PREFERRED_MUSIC_SERVICE
     key = app_name.strip().lower()
     if target and (target.startswith("http://") or target.startswith("https://")):
+        if _is_youtube_playable_url(target):
+            return play_youtube(target)
         if "music.youtube.com" in target.lower():
             _PREFERRED_MUSIC_SERVICE = "youtube_music"
         webbrowser.open(target)
@@ -164,6 +174,8 @@ def open_app(app_name: str, target: str | None = None) -> dict[str, Any]:
 
     if key in ("url", "web", "browser", "navegador") and target:
         url = target if target.startswith("http") else f"https://{target}"
+        if _is_youtube_playable_url(url):
+            return play_youtube(url)
         if "music.youtube.com" in url.lower():
             _PREFERRED_MUSIC_SERVICE = "youtube_music"
         webbrowser.open(url)
