@@ -802,6 +802,49 @@ def run_safe_command(command: str, cwd: str = JARVIS_WORKSPACE) -> dict[str, Any
     return _run_subprocess(["powershell", "-NoProfile", "-Command", cmd_clean], cwd=cwd or JARVIS_WORKSPACE)
 
 
+ANTIGRAVITY_INBOX_PATH = Path(__file__).resolve().parent / "data" / "antigravity_inbox.md"
+
+
+def notify_antigravity(
+    message: str,
+    title: str = "Aviso de PocketJarvis",
+    copy_to_clipboard: bool = True,
+) -> dict[str, Any]:
+    """Send a structured note/summary to Antigravity's local inbox file and optionally the clipboard."""
+    body = (message or "").strip()
+    if not body:
+        return {"ok": False, "error": "El mensaje para Antigravity está vacío."}
+
+    heading = (title or "Aviso de PocketJarvis").strip()
+    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    entry = f"\n## [{now}] {heading}\n\n{body}\n\n---\n"
+
+    try:
+        ANTIGRAVITY_INBOX_PATH.parent.mkdir(parents=True, exist_ok=True)
+        if not ANTIGRAVITY_INBOX_PATH.exists():
+            ANTIGRAVITY_INBOX_PATH.write_text("# PocketJarvis → Antigravity Inbox\n", encoding="utf-8")
+        with ANTIGRAVITY_INBOX_PATH.open("a", encoding="utf-8") as fh:
+            fh.write(entry)
+    except Exception as exc:
+        return {"ok": False, "error": f"No pude escribir el inbox de Antigravity: {exc}"}
+
+    copied = False
+    if copy_to_clipboard:
+        clip_text = f"[PocketJarvis → Antigravity] {heading}\n{body}"
+        copied = bool(clipboard_write(clip_text).get("ok"))
+
+    return {
+        "ok": True,
+        "inbox_path": str(ANTIGRAVITY_INBOX_PATH),
+        "copied_to_clipboard": copied,
+        "message": (
+            "Mensaje guardado en el inbox de Antigravity y copiado al portapapeles."
+            if copied
+            else "Mensaje guardado en el inbox de Antigravity."
+        ),
+    }
+
+
 TOOL_REGISTRY = {
     "open_app": open_app,
     "list_files": list_files,
@@ -827,6 +870,7 @@ TOOL_REGISTRY = {
     "add_note": add_note,
     "list_memory": list_memory,
     "delete_memory": delete_memory,
+    "notify_antigravity": notify_antigravity,
     "run_safe_command": run_safe_command,
 }
 
@@ -1143,6 +1187,20 @@ def get_tool_declarations() -> list[types.Tool]:
                     "target": {"type": "STRING", "description": "Clave del dato o número de índice de la nota a borrar."},
                 },
                 "required": ["target"],
+            },
+        ),
+        types.FunctionDeclaration(
+            name="notify_antigravity",
+            description="Envía un aviso, resumen o tarea para Antigravity (el agente de desarrollo del usuario): lo guarda en el inbox local compartido y lo copia al portapapeles. Usar SIEMPRE que el usuario diga 'avísale a Antigravity', 'mandale esto a Antigravity' o 'pasale esto a Antigravity'.",
+            behavior="NON_BLOCKING",
+            parameters={
+                "type": "OBJECT",
+                "properties": {
+                    "title": {"type": "STRING", "description": "Título corto del aviso, ej. 'Resumen de emails de GitHub'."},
+                    "message": {"type": "STRING", "description": "Detalle completo o resumen que querés transmitirle a Antigravity."},
+                    "copy_to_clipboard": {"type": "BOOLEAN", "description": "Si es true (por defecto), también lo copia al portapapeles para pegar directo con Ctrl+V."},
+                },
+                "required": ["message"],
             },
         ),
         types.FunctionDeclaration(
