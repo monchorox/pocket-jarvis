@@ -1,3 +1,7 @@
+import json
+
+import pytest
+
 import memory
 
 
@@ -58,3 +62,104 @@ def test_corrupt_memory_json_recovers_gracefully(tmp_path, monkeypatch):
     assert memory.list_memory() == {"ok": True, "facts": {}, "notes": []}
     assert memory.remember_fact("os", "Windows")["ok"] is True
     assert memory.list_memory()["facts"] == {"os": "Windows"}
+
+
+@pytest.fixture
+def memory_file(tmp_path, monkeypatch):
+    path = tmp_path / "memory.json"
+    monkeypatch.setattr(memory, "MEMORY_PATH", path)
+    memory.remember_fact("city", "Bogotá")
+    memory.add_note("Revisar mañana")
+    return path
+
+
+def test_export_and_replace_memory(memory_file, tmp_path):
+    backup = tmp_path / "backups" / "snapshot.json"
+    assert memory.export_memory(str(backup))["ok"]
+    snapshot = backup.read_text(encoding="utf-8")
+    assert '\n  "facts"' in snapshot and "Bogotá" in snapshot
+    assert json.loads(snapshot) == json.loads(memory_file.read_text(encoding="utf-8"))
+
+    memory.remember_fact("other", "value")
+    memory.add_note("New note")
+    assert memory.import_memory(backup, merge=False)["ok"]
+    assert json.loads(memory_file.read_text(encoding="utf-8")) == json.loads(snapshot)
+
+
+def test_merge_is_repeatable_and_compares_both_note_fields(memory_file, tmp_path):
+    first = memory.list_memory()["notes"][0]
+    later = {"text": first["text"], "created_at": "2001-01-01 12:00"}
+    different = {"text": "Otra nota", "created_at": first["created_at"]}
+    backup = tmp_path / "snapshot.json"
+    memory.remember_fact("language", "en")
+    payload = {"facts": {"language": "es"}, "notes": [first, later, later, different]}
+    backup.write_text(json.dumps(payload), encoding="utf-8")
+
+    for _ in range(2):
+        assert memory.import_memory(str(backup))["ok"]
+        restored = memory.list_memory()
+        assert restored["facts"] == {"city": "Bogotá", "language": "es"}
+        assert restored["notes"] == [first, {"index": 2, **later}, {"index": 3, **different}]
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        None,
+        b"invalid",
+        b"\xff",
+        b"[]",
+        b'{"facts":{}}',
+        b'{"facts":[],"notes":[]}',
+        b'{"facts":{},"notes":{}}',
+        b'{"facts":{},"notes":[{"text":"incomplete"}]}',
+        b'{"facts":{"city":2},"notes":[]}',
+        b'{"facts":{},"notes":[{"text":[],"created_at":"now"}]}',
+    ],
+)
+def test_invalid_import_preserves_memory(memory_file, tmp_path, contents):
+    before = memory_file.read_bytes()
+    backup = tmp_path / "snapshot.json"
+    if contents is not None:
+        backup.write_bytes(contents)
+    for merge in (True, False):
+        result = memory.import_memory(backup, merge=merge)
+        assert result["ok"] is False and result["error"]
+        assert memory_file.read_bytes() == before
+
+
+def test_corrupt_local_memory_does_not_overwrite_backup_or_merge(memory_file, tmp_path):
+    backup = tmp_path / "good.json"
+    original = memory_file.read_bytes()
+    backup.write_bytes(original)
+    memory_file.write_bytes(b"broken")
+    assert memory.export_memory(backup)["ok"] is False
+    assert backup.read_bytes() == original
+    assert memory.import_memory(backup)["ok"] is False
+    assert memory_file.read_bytes() == b"broken"
+    assert memory.import_memory(backup, merge=False)["ok"]
+    assert memory_file.read_bytes() == original
+
+
+def test_import_into_new_memory_and_replace_deduplicate_notes(tmp_path, monkeypatch):
+    monkeypatch.setattr(memory, "MEMORY_PATH", tmp_path / "new" / "memory.json")
+    note = {"text": "Café", "created_at": "2026-01-01 12:00"}
+    backup = tmp_path / "snapshot.json"
+    backup.write_text(json.dumps({"facts": {}, "notes": [note, note]}), encoding="utf-8")
+    for merge in (True, False):
+        assert memory.import_memory(backup, merge=merge) == {"ok": True, "facts": 0, "notes": 1}
+        assert memory.list_memory()["notes"] == [{"index": 1, **note}]
+
+
+def test_failed_write_leaves_previous_snapshot_intact(memory_file, tmp_path, monkeypatch):
+    backup = tmp_path / "snapshot.json"
+    backup.write_bytes(b"previous backup")
+
+    def fail_write(data, stream, **kwargs):
+        stream.write("{")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(json, "dump", fail_write)
+    assert memory.export_memory(backup)["ok"] is False
+    assert backup.read_bytes() == b"previous backup"
+    assert set(tmp_path.iterdir()) == {memory_file, backup}

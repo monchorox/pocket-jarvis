@@ -1,6 +1,7 @@
 import datetime
 import json
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 MEMORY_PATH = Path(__file__).parent / "data" / "memory.json"
@@ -23,6 +24,60 @@ def _load_raw() -> dict[str, Any]:
 def _save_raw(data: dict[str, Any]) -> None:
     MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
     MEMORY_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _read_snapshot(path: Path) -> dict[str, Any]:
+    # Unlike _load_raw, a backup must not silently turn damaged data into empty memory.
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("facts"), dict) or not isinstance(data.get("notes"), list):
+        raise ValueError("Se esperaba un objeto con facts y una lista de notes.")
+    if not all(isinstance(value, str) for value in data["facts"].values()):
+        raise ValueError("Los valores de facts deben ser texto.")
+    for note in data["notes"]:
+        if not isinstance(note, dict) or not all(isinstance(note.get(k), str) for k in ("text", "created_at")):
+            raise ValueError("Cada nota debe tener text y created_at de tipo texto.")
+    return {"facts": data["facts"], "notes": data["notes"]}
+
+
+def _write_snapshot(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    try:
+        with tmp:
+            json.dump(data, tmp, ensure_ascii=False, indent=2)
+        Path(tmp.name).replace(path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def export_memory(dest_path: str | Path) -> dict[str, Any]:
+    """Save facts and notes without the display indexes added by list_memory."""
+    try:
+        data = _read_snapshot(MEMORY_PATH) if MEMORY_PATH.exists() else {"facts": {}, "notes": []}
+        _write_snapshot(Path(dest_path), data)
+    except (OSError, ValueError, RecursionError) as exc:
+        return {"ok": False, "error": f"No se pudo exportar la memoria: {exc}"}
+    return {"ok": True, "facts": len(data["facts"]), "notes": len(data["notes"])}
+
+
+def import_memory(src_path: str | Path, merge: bool = True) -> dict[str, Any]:
+    """Restore a snapshot. Imported facts win ties and notes keep their first occurrence."""
+    try:
+        incoming = _read_snapshot(Path(src_path))
+        data = _read_snapshot(MEMORY_PATH) if merge and MEMORY_PATH.exists() else {"facts": {}, "notes": []}
+        data["facts"].update(incoming["facts"])
+        seen = set()
+        notes = []
+        for note in data["notes"] + incoming["notes"]:
+            key = (note["text"], note["created_at"])
+            if key not in seen:
+                seen.add(key)
+                notes.append(note)
+        data["notes"] = notes
+        _write_snapshot(MEMORY_PATH, data)
+    except (OSError, ValueError, RecursionError) as exc:
+        return {"ok": False, "error": f"No se pudo importar la memoria: {exc}"}
+    return {"ok": True, "facts": len(data["facts"]), "notes": len(data["notes"])}
 
 
 def remember_fact(key: str, value: str) -> dict[str, Any]:
