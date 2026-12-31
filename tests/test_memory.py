@@ -163,3 +163,41 @@ def test_failed_write_leaves_previous_snapshot_intact(memory_file, tmp_path, mon
     assert memory.export_memory(backup)["ok"] is False
     assert backup.read_bytes() == b"previous backup"
     assert set(tmp_path.iterdir()) == {memory_file, backup}
+
+
+def test_saving_leaves_no_temporary_files(memory_file, tmp_path):
+    memory.remember_fact("language", "es")
+    memory.delete_memory("city")
+    assert set(tmp_path.iterdir()) == {memory_file}
+    assert memory.list_memory()["facts"] == {"language": "es"}
+
+
+def test_interrupted_save_keeps_the_previous_memory(memory_file, tmp_path, monkeypatch):
+    before = memory_file.read_bytes()
+
+    def fail_write(data, stream, **kwargs):
+        stream.write("{")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(json, "dump", fail_write)
+    with pytest.raises(OSError, match="disk full"):
+        memory.add_note("Nota nueva")
+    assert memory_file.read_bytes() == before
+    assert set(tmp_path.iterdir()) == {memory_file}
+
+
+def test_search_memory_matches_facts_and_notes(memory_file):
+    memory.remember_fact("Equipo favorito", "Independiente")
+    memory.add_note("Comprar pasajes a BOGOTÁ")
+    notes = memory.list_memory()["notes"]
+
+    assert memory.search_memory("  bogotá ") == {"ok": True, "facts": {"city": "Bogotá"}, "notes": [notes[1]]}
+    assert notes[1]["index"] == 2
+    assert memory.search_memory("EQUIPO")["facts"] == {"Equipo favorito": "Independiente"}
+    assert memory.search_memory("revisar") == {"ok": True, "facts": {}, "notes": [notes[0]]}
+
+
+def test_search_memory_without_a_match_or_a_query(memory_file):
+    assert memory.search_memory("no existe") == {"ok": True, "facts": {}, "notes": []}
+    empty = memory.search_memory("   ")
+    assert empty["ok"] is False and empty["error"]

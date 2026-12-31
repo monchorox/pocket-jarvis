@@ -22,8 +22,7 @@ def _load_raw() -> dict[str, Any]:
 
 
 def _save_raw(data: dict[str, Any]) -> None:
-    MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    MEMORY_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_snapshot(MEMORY_PATH, data)
 
 
 def _read_snapshot(path: Path) -> dict[str, Any]:
@@ -112,6 +111,19 @@ def list_memory() -> dict[str, Any]:
         for i, n in enumerate(data.get("notes", []))
     ]
     return {"ok": True, "facts": data.get("facts", {}), "notes": notes_indexed}
+
+
+def search_memory(query: str) -> dict[str, Any]:
+    """Find facts and notes that contain the query, ignoring case. Notes keep their list_memory index."""
+    q = query.strip().casefold()
+    if not q:
+        return {"ok": False, "error": "Necesito un texto para buscar."}
+    data = list_memory()
+    return {
+        "ok": True,
+        "facts": {k: v for k, v in data["facts"].items() if q in k.casefold() or q in str(v).casefold()},
+        "notes": [n for n in data["notes"] if q in str(n["text"]).casefold()],
+    }
 
 
 def delete_memory(target: str) -> dict[str, Any]:
